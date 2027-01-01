@@ -6,12 +6,7 @@ use crossterm::{
     terminal::{EnterAlternateScreen, LeaveAlternateScreen, disable_raw_mode, enable_raw_mode},
 };
 use ratatui::{
-    Frame, Terminal,
-    backend::CrosstermBackend,
-    layout::{Alignment, Constraint, Layout, Rect},
-    style::{Color, Modifier, Style},
-    text::{Line, Span},
-    widgets::{
+    Frame, Terminal, backend::CrosstermBackend, layout::{Alignment, Constraint, Layout, Margin, Rect}, style::{Color, Modifier, Style}, text::{Line, Span}, widgets::{
         Block, Borders, Clear, Gauge, List, ListItem, ListState, Paragraph, Wrap,
         canvas::{Canvas, Circle, Line as CanvasLine},
     },
@@ -744,7 +739,88 @@ fn hand_endpoint(angle_deg: f64, length: f64) -> (f64, f64) {
     (length * rad.sin(), length * rad.cos())
 }
 
+const DIGIT_GLYPHS: [[&str; 5]; 10] = [
+	[" █ ", "█ █", "█ █", "█ █", " █ "],
+    [" █ ", "██ ", " █ ", " █ ", "███"],
+    ["███", "  █", "███", "█  ", "███"],
+    ["███", "  █", " ██", "  █", "███"],
+    ["█ █", "█ █", "███", "  █", "  █"], 
+    ["███", "█  ", "███", "  █", "███"], 
+    ["███", "█  ", "███", "█ █", "███"],
+    ["███", "  █", "  █", " █ ", " █ "],
+    ["███", "█ █", "███", "█ █", "███"],
+    ["███", "█ █", "███", "  █", "███"],
+];
+
+const COLON_GLYPH: [&str; 5] = ["   ", " █ ", "   ", " █ ", "   "];
+
+fn render_large_time(time: &str, double: bool) -> Vec<String> {
+	let mut lines = Vec::with_capacity(5);
+
+	for row in 0..5 {
+		let mut line = String::new();
+		for ch in time.chars() {
+			let glyph: &str = match ch {
+				'0'..='9' => DIGIT_GLYPHS[(ch as usize) - ('0' as usize)][row],
+				':' => COLON_GLYPH[row],
+				_ => "   ",
+			};
+
+			for pixel in glyph.chars() {
+				if pixel == '█' {
+					if double {
+						line.push_str("██");
+					} else {
+						line.push('█');
+					}
+				} else if double {
+					line.push_str("  ");
+				} else {
+					line.push(' ');
+				}
+			}
+
+			if double {
+				line.push_str("  ");
+			} else {
+				line.push(' ');
+			}
+		}
+
+		lines.push(line);
+	}
+
+	lines
+}
+
+fn centered_square(area: Rect) -> Rect {
+	let mut width = area.width;
+	let mut height = width / 2;
+
+	if height > area.height {
+		height = area.height;
+		width = height.saturating_mul(2);
+	}
+
+	Rect {
+		x: area.x + area.width.saturating_sub(width) / 2,
+		y: area.y + area.height.saturating_sub(height) / 2,
+		width,
+		height
+	}
+}
+
+// Compensate for difference between terminal text height and monospace width
+const CLOCK_Y_STRETCH: f64 = 1.12;
+
 fn draw_clock(frame: &mut Frame, area: Rect, analog: bool) {
+	frame.render_widget(Block::default().title("Clock").borders(Borders::ALL), area);
+
+	let inner = area.inner(Margin::new(1, 1));
+	if inner.width < 2 || inner.height == 0 {
+		return;
+	}
+
     if analog {
         let now = chrono::Local::now();
         let sec = now.second() as f64 + f64::from(now.nanosecond()) / 1_000_000_000.0;
@@ -756,8 +832,7 @@ fn draw_clock(frame: &mut Frame, area: Rect, analog: bool) {
 
         let canvas = Canvas::default()
             .x_bounds([-1.15, 1.15])
-            .y_bounds([-1.15, 1.15])
-            .block(Block::default().title("Clock").borders(Borders::ALL))
+            .y_bounds([-1.15 * CLOCK_Y_STRETCH, 1.15 * CLOCK_Y_STRETCH])
             .paint(move |ctx| {
                 ctx.draw(&Circle::new(0.0, 0.0, 1.0, Color::Gray));
 
@@ -774,26 +849,27 @@ fn draw_clock(frame: &mut Frame, area: Rect, analog: bool) {
                 ctx.draw(&Circle::new(0.0, 0.0, 0.035, Color::White));
             });
 
-        frame.render_widget(canvas, area);
+        frame.render_widget(canvas, centered_square(inner));
         return;
     }
 
     let now = chrono::Local::now();
-    let text = format!(
-        "\n\n{}\n\n{}",
-        now.format("%H:%M:%S"),
-        now.format("%A, %d %B, %Y")
-    );
+    let rows = Layout::vertical([
+		Constraint::Fill(1),
+		Constraint::Length(1),
+		Constraint::Length(1),
+		Constraint::Length(5),
+		Constraint::Fill(1),
+	]).split(inner);
 
-    let clock = Paragraph::new(Span::styled(
-        text,
-        Style::default()
-            .fg(Color::Gray)
-            .add_modifier(Modifier::BOLD),
-    ))
-    .block(Block::default().title("Clock").borders(Borders::ALL))
-    .alignment(Alignment::Center);
-    frame.render_widget(clock, area);
+	let date = Paragraph::new(now.format("%A, %d %B, %Y").to_string()).style(Style::default().fg(Color::Gray)).alignment(Alignment::Center);
+	frame.render_widget(date, rows[1]);
+
+	let double = inner.width >= 66;
+	let lines: Vec<Line> = render_large_time(&now.format("%H:%M:%S").to_string(), double).iter().map(|line| Line::from(Span::styled(line.clone(), Style::default().fg(Color::DarkGray).add_modifier(Modifier::BOLD)))).collect();
+	let time = Paragraph::new(lines).alignment(Alignment::Center);
+
+	frame.render_widget(time, rows[3]);
 }
 
 fn draw_stub(frame: &mut Frame, item: &ToolItem, area: ratatui::layout::Rect) {
