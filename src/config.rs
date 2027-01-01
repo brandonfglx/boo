@@ -21,7 +21,7 @@ impl BooDirs {
         std::fs::create_dir_all(&self.config)
             .with_context(|| format!("failed to create config dir {}", self.config.display()))?;
         std::fs::create_dir_all(&self.data)
-            .with_context(|| format!("failed to create data dir {}", self.config.display()))?;
+            .with_context(|| format!("failed to create data dir {}", self.data.display()))?;
         Ok(())
     }
 
